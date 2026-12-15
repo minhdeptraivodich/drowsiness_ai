@@ -146,6 +146,10 @@ def predict_closed_probability(
     return float(probs[closed_idx].item())
 
 
+def closed_count(previous: int, left: float, right: float, threshold: float) -> int:
+    return previous + 1 if left > threshold and right > threshold else 0
+
+
 def resolve_default_model_path(base_dir: Path) -> Path:
     candidates = [
         base_dir / "models" / "resnet18" / "eye_state.pth",
@@ -180,6 +184,8 @@ def main() -> None:
         default=base_dir / "alarm.wav",
         help="Optional path to alarm.wav for pygame audio alert.",
     )
+    parser.add_argument("--image", type=Path, help="Check a single image without opening a webcam")
+    parser.add_argument("--check-camera", action="store_true", help="Read and process one frame without storing it")
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument(
         "--closed-threshold",
@@ -197,17 +203,16 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
 
+    if args.consec_frames < 1 or not 0 <= args.closed_threshold <= 1:
+        parser.error("Expected a positive frame count and a threshold in [0, 1]")
     if not args.model.is_file():
         raise FileNotFoundError(
             f"Model checkpoint not found: {args.model}\n"
             "Run train.py first or pass --model <path-to-checkpoint.pth>."
         )
-    if not args.landmarks.is_file():
-        raise FileNotFoundError(
-            f"Dlib landmark file not found: {args.landmarks}\n"
-            "Download shape_predictor_68_face_landmarks.dat and place it in drowsiness_ai/."
-        )
-
+    from landmarks import ensure_landmarks
+    ensure_landmarks(args.landmarks)
+    torch.set_num_threads(4)
     device = torch.device(args.device)
     print(f"[INFO] Dang tai mo hinh tu {args.model} ...")
     model, checkpoint = load_checkpoint(args.model, device=device)
@@ -237,23 +242,30 @@ def main() -> None:
     predictor = dlib.shape_predictor(str(args.landmarks))
     alarm = AlarmPlayer(args.alarm)
 
-    if platform.system() == "Windows":
-        cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
-    else:
-        cap = cv2.VideoCapture(args.camera)
-
-    if not cap.isOpened():
-        alarm.close()
-        raise RuntimeError(f"Could not open camera index {args.camera}")
+    cap = None
+    if args.image is None:
+        if platform.system() == "Windows":
+            cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
+        if cap is None or not cap.isOpened():
+            cap = cv2.VideoCapture(args.camera)
+        if not cap.isOpened():
+            alarm.close()
+            raise RuntimeError(f"Could not open camera index {args.camera}")
 
     counter = 0
-    print("[INFO] He thong da san sang. Nhan phim 'q' de thoat.")
+    if not args.image and not args.check_camera:
+        print("[INFO] Press q to exit.")
 
     try:
         while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
+            if args.image:
+                frame = cv2.imdecode(np.fromfile(args.image, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if frame is None:
+                    raise ValueError(f"Invalid image: {args.image}")
+            else:
+                ret, frame = cap.read()
+                if not ret:
+                    raise RuntimeError("Camera returned no frame")
 
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             gray = np.ascontiguousarray(gray, dtype=np.uint8)
@@ -283,17 +295,10 @@ def main() -> None:
                     right_crop, model, transform, closed_idx, device
                 )
 
-                both_closed = (
-                    p_left_closed > args.closed_threshold
-                    and p_right_closed > args.closed_threshold
+                counter = closed_count(
+                    counter, p_left_closed, p_right_closed, args.closed_threshold
                 )
-
-                if both_closed:
-                    counter += 1
-                    if counter >= args.consec_frames:
-                        drowsy_now = True
-                else:
-                    counter = 0
+                drowsy_now = counter >= args.consec_frames
 
                 cv2.polylines(frame, [cv2.convexHull(left_eye_pts)], True, (0, 255, 0), 1)
                 cv2.polylines(frame, [cv2.convexHull(right_eye_pts)], True, (0, 255, 0), 1)
@@ -305,6 +310,10 @@ def main() -> None:
                 )
             else:
                 counter = 0
+
+            if args.image or args.check_camera:
+                print(status_text)
+                break
 
             if drowsy_now:
                 alarm.start()
@@ -335,7 +344,8 @@ def main() -> None:
                 break
     finally:
         alarm.close()
-        cap.release()
+        if cap is not None:
+            cap.release()
         cv2.destroyAllWindows()
 
 

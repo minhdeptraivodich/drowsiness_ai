@@ -58,7 +58,7 @@ def load_checkpoint(
     checkpoint = torch.load(
         checkpoint_path,
         map_location=torch.device(device),
-        weights_only=False,
+        weights_only=True,
     )
     class_to_idx = checkpoint.get("class_to_idx", CLASS_TO_IDX.copy())
     model = build_resnet18(num_classes=len(class_to_idx), pretrained=False)

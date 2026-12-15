@@ -16,6 +16,7 @@ from model import (
     IMAGENET_MEAN,
     IMAGENET_STD,
     build_resnet18,
+    load_checkpoint,
     save_checkpoint,
 )
 
@@ -43,9 +44,10 @@ def evaluate(
     correct = 0
     total = 0
 
+    matrix = torch.zeros((2, 2), dtype=torch.long)
     with torch.no_grad():
         for images, labels in loader:
-            images = images.to(device)
+            images = images.to(device, memory_format=torch.channels_last)
             labels = labels.to(device)
             outputs = model(images)
             loss = criterion(outputs, labels)
@@ -53,9 +55,14 @@ def evaluate(
             batch_size = labels.size(0)
             total_loss += loss.item() * batch_size
             preds = outputs.argmax(dim=1)
+            matrix += torch.bincount((2 * labels + preds).cpu(), minlength=4).view(2, 2)
             correct += (preds == labels).sum().item()
             total += batch_size
 
+    tn, fp, fn, tp = matrix.flatten().tolist()
+    print("Rows=true, columns=predicted [open, closed]", matrix.tolist())
+    print(f"closed precision={tp/max(1,tp+fp):.5f} recall={tp/max(1,tp+fn):.5f} "
+          f"F1={2*tp/max(1,2*tp+fp+fn):.5f}")
     avg_loss = total_loss / max(1, total)
     accuracy = correct / max(1, total)
     return avg_loss, accuracy
@@ -75,7 +82,7 @@ def train_one_epoch(
     total = 0
 
     for step, (images, labels) in enumerate(loader, start=1):
-        images = images.to(device)
+        images = images.to(device, memory_format=torch.channels_last)
         labels = labels.to(device)
 
         optimizer.zero_grad()
@@ -119,15 +126,29 @@ def main() -> None:
         default="cuda" if torch.cuda.is_available() else "cpu",
         help="Training device (cpu or cuda).",
     )
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--evaluate", type=Path, help="Evaluate an existing checkpoint without training")
     args = parser.parse_args()
-
-    inventory = dataset_inventory(args.data_root)
-    print(f"[INFO] Dataset inventory: {inventory}")
-
+    if args.epochs < 1 or args.batch_size < 1:
+        parser.error("Epochs and batch size must be positive")
+    torch.manual_seed(42)
+    torch.set_num_threads(6)
+    device = torch.device(args.device)
+    if args.evaluate:
+        model, metadata = load_checkpoint(args.evaluate, device)
+        args.input_size = metadata["input_size"]
     transform = build_transforms(args.input_size)
-    train_ds = EyeStateDataset(args.data_root / "train", transform=transform)
-    val_ds = EyeStateDataset(args.data_root / "val", transform=transform)
-    test_ds = EyeStateDataset(args.data_root / "test", transform=transform)
+    if args.archive:
+        from archive_data import archive_splits
+        if args.num_workers:
+            parser.error("Use --num-workers 0 with --archive")
+        train_ds, val_ds, test_ds = archive_splits(args.archive, transform)
+    else:
+        print(dataset_inventory(args.data_root))
+        train_ds, val_ds, test_ds = [
+            EyeStateDataset(args.data_root / split, transform=transform)
+            for split in ("train", "val", "test")
+        ]
 
     train_loader = DataLoader(
         train_ds,
@@ -148,13 +169,18 @@ def main() -> None:
         num_workers=args.num_workers,
     )
 
-    device = torch.device(args.device)
+    if args.evaluate:
+        model.to(memory_format=torch.channels_last)
+        loss, accuracy = evaluate(model, test_loader, nn.CrossEntropyLoss(), device)
+        print(f"[TEST] Test Loss={loss:.5f}, Test Acc={100 * accuracy:.2f}%")
+        return
     print(f"[INFO] Training ResNet18 on device: {device}")
     model = build_resnet18(
         num_classes=len(CLASS_TO_IDX),
         pretrained=not args.no_pretrained,
     ).to(device)
 
+    model.to(memory_format=torch.channels_last)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
 
@@ -188,6 +214,8 @@ def main() -> None:
             )
             print(f"[INFO] Saved best checkpoint to {args.output}")
 
+    model, _ = load_checkpoint(args.output, device)
+    model.to(memory_format=torch.channels_last)
     test_loss, test_acc = evaluate(model, test_loader, criterion, device)
     print(f"[TEST] Test Loss={test_loss:.5f}, Test Acc={100.0 * test_acc:.2f}%")
 

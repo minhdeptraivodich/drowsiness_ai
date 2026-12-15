@@ -3,7 +3,10 @@ __pycache__/
 .venv/
 venv/
 data/
-models/
+models/*
+!models/resnet18/
+models/resnet18/*
 *.pth
+!models/resnet18/eye_state.pth
 *.dat
 .DS_Store
