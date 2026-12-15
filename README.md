@@ -58,9 +58,21 @@ Với dữ liệu đã giải nén, dùng `prepare_mrl_dataset.py --raw-dir "duo
 
 ## Đánh giá mô hình đi kèm
 
-ResNet18 được tinh chỉnh trên ảnh mắt 64 × 64, chuẩn hóa theo ImageNet. Trong 84.898 ảnh từ 37 người, tập huấn luyện có 69.872 ảnh của 25 người, tập validation có 4.510 ảnh của 5 người và tập test có 10.516 ảnh của 7 người khác.
+ResNet18 được tinh chỉnh trong 1 epoch trên CPU với ảnh mắt 64 × 64, chuẩn hóa theo ImageNet. Mỗi người chỉ xuất hiện trong một tập. Mô hình phân loại đúng **10.261/10.516 ảnh test (97,58%)**.
 
-Sau 1 epoch trên CPU, accuracy đạt **96,78% trên validation** và **97,58% trên test** (10.261 dự đoán đúng). Với lớp nhắm mắt, precision đạt **98,54%**, recall **98,49%** và F1 **98,52%**.
+| Tập MRL | Số người | Số ảnh | Accuracy | Loss |
+| --- | ---: | ---: | ---: | ---: |
+| Train | 25 | 69.872 | 98,25% | 0,04794 |
+| Validation | 5 | 4.510 | 96,78% | 0,07868 |
+| Test | 7 | 10.516 | 97,58% | 0,07059 |
+
+![Accuracy tăng từ 92,47% lên 98,25% và loss giảm từ 0,17972 xuống 0,04794](results/training.svg)
+
+Biểu đồ thể hiện giá trị tích lũy từ đầu epoch, ghi mỗi 50 bước và tại bước cuối (1.092). [Tải dữ liệu CSV](results/training.csv) · [Xem nhật ký huấn luyện](results/training.log)
+
+### Kết quả trên tập test
+
+Với lớp nhắm mắt, precision đạt **98,54%**, recall **98,49%** và F1 **98,52%**.
 
 | Nhãn thật trên tập test | Dự đoán mở | Dự đoán nhắm |
 | --- | ---: | ---: |
@@ -75,9 +87,18 @@ Sau 1 epoch trên CPU, accuracy đạt **96,78% trên validation** và **97,58% 
 
 Các chỉ số đo phân loại từng ảnh mắt trên MRL. Độ chính xác cảnh báo ngủ gật qua webcam và độ trễ từ lúc nhắm mắt đến khi phát còi cần thử nghiệm riêng.
 
-## Ảnh minh họa từ báo cáo gốc
+## Thử mô hình mới trên 4 ảnh từ báo cáo
 
-Bản dựng lại dựa trên báo cáo về cảnh báo ngủ gật. Các ảnh dưới đây được trích từ báo cáo và có sẵn chữ hiển thị của chương trình ban đầu.
+Bảng dưới ghi xác suất nhắm của từng mắt khi chạy lại bằng mô hình trong kho. Các con số in sẵn trên ảnh thuộc lần chạy trong báo cáo gốc.
+
+| Ảnh | Mắt trái | Mắt phải | Dự đoán ở ngưỡng 40% |
+| --- | ---: | ---: | --- |
+| [Đủ sáng, mở mắt](assets/bright_open.png) | 3% | 1% | Mở |
+| [Đủ sáng, nhắm mắt](assets/bright_drowsy.png) | 79% | 57% | Nhắm |
+| [Thiếu sáng, mở mắt](assets/lowlight_open.png) | 23% | 26% | Mở |
+| [Thiếu sáng, nhắm mắt](assets/lowlight_drowsy.png) | 93% | 88% | Nhắm |
+
+Khi lặp ảnh nhắm mắt đủ sáng 5 lần liên tiếp, chương trình gọi hàm cảnh báo một lần trong thử nghiệm mô phỏng. Webcam đọc được một khung hình nhưng không tìm thấy khuôn mặt, nên chưa xác minh được cảnh báo trực tiếp trên người thật.
 
 | Ánh sáng | Mở mắt | Nhắm mắt |
 | --- | --- | --- |
